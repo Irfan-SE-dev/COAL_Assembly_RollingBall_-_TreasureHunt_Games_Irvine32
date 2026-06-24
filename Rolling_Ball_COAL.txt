@@ -1,0 +1,567 @@
+INCLUDE Irvine32.inc
+
+; Move cursor to (row,col) and print a string
+WriteAt MACRO row, col, msg
+    mov dh, row
+    mov dl, col
+    call Gotoxy
+    mov edx, OFFSET msg
+    call WriteString
+ENDM
+
+.data
+
+; --- Menu & UI ---
+titleMsg  BYTE "ROLLING BALL",0
+menuA     BYTE "[1] PLAY GAME",0
+menuB     BYTE "[2] GAME RULES",0
+menuC     BYTE "[3] EXIT",0
+chooseMsg BYTE "Enter your choice: ",0
+overMsg   BYTE "GAME OVER",0
+readyMsg  BYTE "GET READY!",0
+lostMsg   BYTE "LIFE LOST!",0
+pauseMsg  BYTE "GAME PAUSED - Press SPACE Again",0
+scoreMsg  BYTE "SCORE: ",0
+livesMsg  BYTE "LIVES: ",0
+speedMsg  BYTE "SPEED: ",0
+againMsg  BYTE "Press B to PLAY AGAIN | R for MENU",0
+byeMsg    BYTE "Thanks for playing!",0
+
+; --- Rules screen lines ---
+rules1 BYTE "1: A/D or Arrow Keys = Move Left/Right",0
+rules2 BYTE "2: Avoid falling from platforms",0
+rules3 BYTE "3: You have 3 lives only",0
+rules4 BYTE "4: Do not touch above border",0
+rules5 BYTE "5: Press SPACE to Pause / Resume",0
+rules6 BYTE "Press B to Start | R to Menu",0
+
+; --- Border strings ---
+topLine   BYTE "#============================================================================#",0
+sideLine  BYTE "#",0
+blankLine BYTE "                                                                            ",0
+
+ballCh    BYTE 254        ; bullet character for ball
+platCh    BYTE 205        ; double-line character for platform
+
+; One color per platform (6 total)
+barColors DWORD lightGreen+(black*16), lightCyan+(black*16), yellow+(black*16),
+               lightMagenta+(black*16), lightRed+(black*16), white+(black*16)
+
+; Ball starting position
+ballX     BYTE 40
+ballY     BYTE 10
+
+; Platform X/Y positions (6 platforms)
+platX     BYTE 8,25,45,14,54,32
+platY     BYTE 22,19,16,13,10,7
+platCount BYTE 6
+platWidth BYTE 12         ; each platform is 12 chars wide
+
+; Play area boundaries (row numbers)
+topWall    BYTE 3
+bottomWall BYTE 23
+
+; --- Game State ---
+score      DWORD 0
+lives      DWORD 3
+speedLevel DWORD 1
+frameDelay DWORD 255      ; ms delay per frame; higher = slower
+support    BYTE 0         ; 1 if ball is resting on a platform
+quitGame   BYTE 0         ; 1 if player pressed X to quit
+pauseFlag  BYTE 0
+
+.code
+
+; ============================================
+; MAIN
+; ============================================
+main PROC
+    call Randomize
+MenuLoop:
+    call ShowMenu
+    call ReadChar
+    cmp al,'1'
+    je StartGame
+    cmp al,'2'
+    je RulesCall
+    cmp al,'3'
+    je ExitGame
+    jmp MenuLoop
+RulesCall:
+    call ShowRulesScreen
+    jmp MenuLoop
+StartGame:
+    call PlayGame
+    jmp MenuLoop
+ExitGame:
+    call Clrscr
+    mov eax, white
+    call SetTextColor
+    mov edx, OFFSET byeMsg
+    call WriteString
+    call Crlf
+    exit
+main ENDP
+
+; ============================================
+; SHOW MENU
+; ============================================
+ShowMenu PROC
+    call Clrscr
+    mov eax, yellow
+    call SetTextColor
+    WriteAt 3, 35, titleMsg
+    mov eax, lightGreen
+    call SetTextColor
+    WriteAt 8, 33, menuA
+    WriteAt 10, 33, menuB
+    WriteAt 12, 33, menuC
+    mov eax, white
+    call SetTextColor
+    WriteAt 15, 22, chooseMsg
+    ret
+ShowMenu ENDP
+
+; ============================================
+; SHOW RULES SCREEN
+; ============================================
+ShowRulesScreen PROC
+    call Clrscr
+    mov eax, yellow
+    call SetTextColor
+    WriteAt 2, 35, titleMsg
+    mov eax, lightCyan
+    call SetTextColor
+    WriteAt 5, 25, rules1
+    WriteAt 7, 25, rules2
+    WriteAt 9, 25, rules3
+    WriteAt 11,25, rules4
+    WriteAt 13,25, rules5
+    WriteAt 15,25, rules6
+RulesLoop:
+    call ReadKey
+    cmp al,'b'
+    je StartFromRules
+    cmp al,'B'
+    je StartFromRules
+    cmp al,'r'
+    je BackToMenu
+    cmp al,'R'
+    je BackToMenu
+    jmp RulesLoop
+StartFromRules:
+    call PlayGame
+BackToMenu:
+    ret
+ShowRulesScreen ENDP
+
+; ============================================
+; PLAY GAME
+; ============================================
+PlayGame PROC
+    call InitGame
+    call DrawScreen
+    mov eax, yellow
+    call SetTextColor
+    WriteAt 12, 34, readyMsg
+    mov eax, 800
+    call Delay                ; brief pause before game starts
+GameLoop:
+    cmp quitGame, 1
+    je EndPlay
+    cmp lives, 0
+    je EndPlay
+    call ReadPlayer           ; handle keyboard input
+    call ApplyGravity         ; move ball down if not supported
+    call MovePlatforms        ; scroll platforms upward
+    call UpdateSpeed          ; increase speed based on score
+    call DrawFrame            ; redraw everything
+    mov eax, frameDelay
+    call Delay                ; frame rate control
+    jmp GameLoop
+EndPlay:
+    call GameOver
+    ret
+PlayGame ENDP
+
+; ============================================
+; INIT GAME
+; ============================================
+InitGame PROC
+    ; Reset ball to center
+    mov ballX, 40
+    mov ballY, 10
+
+    ; Reset platform positions to defaults
+    mov platX[0],8    
+    mov platX[1],25
+    mov platX[2],45
+    mov platX[3],14   
+    mov platX[4],54
+    mov platX[5],32
+    mov platY[0],22   
+    mov platY[1],19
+    mov platY[2],16
+    mov platY[3],13   
+    mov platY[4],10
+    mov platY[5],7
+
+    ; Reset all game state variables
+    mov score, 0
+    mov lives, 3
+    mov speedLevel, 1
+    mov frameDelay, 255
+    mov support, 0
+    mov quitGame, 0
+    mov pauseFlag, 0
+    ret
+InitGame ENDP
+
+; ============================================
+; DRAW SCREEN & FRAME
+; ============================================
+DrawScreen PROC
+    call Clrscr
+    call DrawBorder
+    call DrawFrame
+    ret
+DrawScreen ENDP
+
+DrawFrame PROC
+    call ClearPlayArea        ; erase previous frame
+    call DrawPlatforms
+    call DrawBall
+    call DrawStatus
+    ret
+DrawFrame ENDP
+
+; ============================================
+; CLEAR PLAY AREA  (rows 3..23)
+; ============================================
+ClearPlayArea PROC
+    mov bl, 3                 ; start at first row inside border
+ClearLoop:
+    cmp bl, 24
+    jae ClearDone
+    mov dh, bl
+    mov dl, 1
+    call Gotoxy
+    mov edx, OFFSET blankLine
+    call WriteString
+    inc bl
+    jmp ClearLoop
+ClearDone:
+    ret
+ClearPlayArea ENDP
+
+; ============================================
+; DRAW BORDER
+; ============================================
+DrawBorder PROC
+    mov eax, gray
+    call SetTextColor
+    WriteAt 2, 0, topLine     ; top border
+    WriteAt 24, 0, topLine    ; bottom border
+    mov bl, 3
+BorderLoop:
+    cmp bl, 24
+    jae BorderDone
+    mov dh, bl
+    mov dl, 0                 ; left wall
+    call Gotoxy
+    mov edx, OFFSET sideLine
+    call WriteString
+    mov dh, bl
+    mov dl, 77                ; right wall
+    call Gotoxy
+    mov edx, OFFSET sideLine
+    call WriteString
+    inc bl
+    jmp BorderLoop
+BorderDone:
+    ret
+DrawBorder ENDP
+
+; ============================================
+; DRAW STATUS BAR  (row 0)
+; ============================================
+DrawStatus PROC
+    mov eax, lightCyan
+    call SetTextColor
+    WriteAt 0, 2, scoreMsg
+    mov eax, score
+    call WriteDec
+    WriteAt 0, 22, livesMsg
+    mov eax, lives
+    call WriteDec
+    WriteAt 0, 42, speedMsg
+    mov eax, speedLevel
+    call WriteDec
+    ret
+DrawStatus ENDP
+
+; ============================================
+; READ PLAYER INPUT
+; ============================================
+ReadPlayer PROC
+    call ReadKey              ; returns key in AX; ZF set if no key
+    jz NoKey
+    cmp al,'x'
+    je DoQuit
+    cmp al,'X'
+    je DoQuit
+    cmp al,' '
+    je DoPause
+    cmp al,'a'
+    je GoLeft
+    cmp al,'A'
+    je GoLeft
+    cmp ah, 4Bh               ; left arrow scan code
+    je GoLeft
+    cmp al,'d'
+    je GoRight
+    cmp al,'D'
+    je GoRight
+    cmp ah, 4Dh               ; right arrow scan code
+    je GoRight
+    jmp NoKey
+GoLeft:
+    dec ballX
+    jmp NoKey
+GoRight:
+    inc ballX
+    jmp NoKey
+DoQuit:
+    mov quitGame, 1
+    jmp NoKey
+DoPause:
+    mov pauseFlag, 1
+    mov eax, lightRed
+    call SetTextColor
+    WriteAt 1, 20, pauseMsg
+PauseLoop:
+    call ReadKey
+    jz PauseLoop              ; wait until a key is pressed
+    cmp al,' '
+    jne PauseLoop             ; only SPACE resumes
+    mov pauseFlag, 0
+    mov dh, 1                 ; erase pause message
+    mov dl, 20
+    call Gotoxy
+    mov edx, OFFSET blankLine
+    call WriteString
+NoKey:
+    ret
+ReadPlayer ENDP
+
+; ============================================
+; MOVE PLATFORMS  (scroll all platforms up by 1)
+; ============================================
+MovePlatforms PROC
+    add score, 5              ; score increases each frame
+    mov esi, 0
+    movzx ecx, platCount
+MoveLoop:
+    dec platY[esi]            ; move platform up one row
+    mov al, platY[esi]
+    cmp al, topWall
+    ja MoveOK                 ; still inside play area
+    call RespawnPlatform      ; went past top — reset to bottom
+MoveOK:
+    inc esi
+    loop MoveLoop
+    ret
+MovePlatforms ENDP
+
+; ============================================
+; RESPAWN PLATFORM  (called with ESI = platform index)
+; ============================================
+RespawnPlatform PROC
+    push eax
+    mov platY[esi], 22        ; place at bottom row
+    mov eax, 61
+    call RandomRange          ; random X in 0..60
+    add al, 3                 ; keep away from left wall
+    mov platX[esi], al
+    pop eax
+    ret
+RespawnPlatform ENDP
+
+; ============================================
+; APPLY GRAVITY
+; ============================================
+ApplyGravity PROC
+    call CheckSupport
+    cmp support, 1
+    je OnPlat                 ; ball is already on a platform
+    inc ballY                 ; fall one row
+    call CheckSupport         ; check again after falling
+    cmp support, 1
+    je OnPlat
+    jmp CheckBounds
+OnPlat:
+    dec ballY                 ; sit on top of platform, not inside it
+CheckBounds:
+    mov al, ballY
+    cmp al, bottomWall
+    ja DoLose                 ; fell below bottom wall
+    cmp al, topWall
+    jb DoLose                 ; went above top wall
+    ret
+DoLose:
+    call LoseLife
+    ret
+ApplyGravity ENDP
+
+; ============================================
+; CHECK SUPPORT  — sets support=1 if ball is on any platform
+; ============================================
+CheckSupport PROC
+    mov support, 0
+    mov esi, 0
+    movzx ecx, platCount
+SupportLoop:
+    ; Check if ball's feet (ballY+1) align with platform row
+    mov al, ballY
+    inc al
+    cmp al, platY[esi]
+    je CheckX
+    mov al, ballY
+    cmp al, platY[esi]        ; also check if ball is at same row
+    jne NextPlat
+CheckX:
+    ; Check if ball X is within platform's horizontal span
+    mov al, ballX
+    mov bl, platX[esi]
+    cmp al, bl
+    jb NextPlat               ; ball is left of platform
+    add bl, platWidth
+    cmp al, bl
+    ja NextPlat               ; ball is right of platform
+    mov support, 1
+    mov al, platY[esi]
+    dec al                    ; place ball just above platform surface
+    mov ballY, al
+    ret
+NextPlat:
+    inc esi
+    loop SupportLoop
+    ret
+CheckSupport ENDP
+
+; ============================================
+; LOSE LIFE
+; ============================================
+LoseLife PROC
+    dec lives
+    mov ballX, 40             ; respawn ball at center
+    mov ballY, 10
+    call DrawScreen
+    WriteAt 12, 34, lostMsg
+    mov eax, 750
+    call Delay                ; pause so player sees the message
+    ret
+LoseLife ENDP
+
+; ============================================
+; UPDATE SPEED  — raise speed level based on score
+; ============================================
+UpdateSpeed PROC
+    cmp score, 100
+    jb SpeedDone
+    mov speedLevel, 2
+    mov frameDelay, 200
+    cmp score, 300
+    jb SpeedDone
+    mov speedLevel, 3
+    mov frameDelay, 150
+    cmp score, 600
+    jb SpeedDone
+    mov speedLevel, 4
+    mov frameDelay, 100
+    cmp score, 900
+    jb SpeedDone
+    mov speedLevel, 5
+    mov frameDelay, 60        ; fastest speed
+SpeedDone:
+    ret
+UpdateSpeed ENDP
+
+; ============================================
+; DRAW BALL
+; ============================================
+DrawBall PROC
+    mov eax, yellow
+    call SetTextColor
+    mov dh, ballY
+    mov dl, ballX
+    call Gotoxy
+    mov al, ballCh
+    call WriteChar
+    ret
+DrawBall ENDP
+
+; ============================================
+; DRAW ALL PLATFORMS
+; ============================================
+DrawPlatforms PROC
+    mov esi, 0
+    movzx ecx, platCount
+PlatLoop:
+    push ecx                  ; preserve loop counter
+    mov dh, platY[esi]
+    mov dl, platX[esi]
+    mov eax, barColors[esi*4] ; each platform has its own color
+    call SetTextColor
+    call DrawOnePlatform
+    inc esi
+    pop ecx
+    loop PlatLoop
+    ret
+DrawPlatforms ENDP
+
+; ============================================
+; DRAW ONE PLATFORM  (position already set in DH/DL)
+; ============================================
+DrawOnePlatform PROC
+    movzx ecx, platWidth      ; draw platWidth characters
+    call Gotoxy
+DrawBar:
+    mov al, platCh
+    call WriteChar
+    loop DrawBar
+    ret
+DrawOnePlatform ENDP
+
+; ============================================
+; GAME OVER
+; ============================================
+GameOver PROC
+    call Clrscr
+    mov eax, lightRed
+    call SetTextColor
+    WriteAt 8, 35, overMsg
+    mov eax, white
+    call SetTextColor
+    WriteAt 11, 31, scoreMsg
+    mov eax, score
+    call WriteDec
+    WriteAt 13, 25, againMsg
+OverLoop:
+    call ReadChar
+    cmp al,'b'
+    je DoPlayAgain
+    cmp al,'B'
+    je DoPlayAgain
+    cmp al,'r'
+    je DoBackMenu
+    cmp al,'R'
+    je DoBackMenu
+    jmp OverLoop
+DoPlayAgain:
+    call PlayGame             ; restart without returning to menu
+DoBackMenu:
+    ret
+GameOver ENDP
+
+END main

@@ -1,0 +1,637 @@
+; ============================================
+; TREASURE HUNT GAME
+; Semester Project - Assembly Language (Irvine32)
+; ============================================
+
+INCLUDE Irvine32.inc
+
+.data
+
+; ============================================
+; GAME TITLE AND INSTRUCTIONS
+; ============================================
+
+gameTitle  BYTE "========================================", 0Dh, 0Ah
+          BYTE "         TREASURE HUNT GAME         ", 0Dh, 0Ah
+          BYTE "========================================", 0
+
+instructions BYTE "Find the treasure hidden in the 5x5 grid (1-25)", 0Dh, 0Ah
+             BYTE "You have 3 attempts to find it!", 0
+
+prompt BYTE "Enter your guess (1-25): ",0
+
+; ============================================
+; MENU DATA
+; ============================================
+
+playerName BYTE 30 DUP(0)
+
+enterNameMsg BYTE "Enter Your Name: ",0
+
+welcomeMsg BYTE 0Dh,0Ah,"Welcome to Treasure Hunt Game, ",0
+
+menuTitle BYTE 0Dh,0Ah
+          BYTE "=========== MAIN MENU ===========",0Dh,0Ah
+          BYTE "1. Start Game",0Dh,0Ah
+          BYTE "2. Help",0Dh,0Ah
+          BYTE "3. Exit",0Dh,0Ah
+          BYTE "=================================",0Dh,0Ah
+          BYTE "Enter Your Choice: ",0
+
+helpTitle BYTE 0Dh,0Ah
+          BYTE "============= HELP =============",0Dh,0Ah
+          BYTE "1. Treasure is hidden in positions 1-25.",0Dh,0Ah
+          BYTE "2. You only have 3 attempts.",0Dh,0Ah
+          BYTE "3. Wrong guess reduces attempts.",0Dh,0Ah
+          BYTE "4. X means wrong guess.",0Dh,0Ah
+          BYTE "5. T means treasure found.",0Dh,0Ah
+          BYTE "6. Find the treasure before attempts end!",0Dh,0Ah
+          BYTE "================================",0Dh,0Ah,0
+
+pressKeyMsg BYTE 0Dh,0Ah,"Press any key to return to menu...",0
+
+; ============================================
+; FEEDBACK MESSAGES
+; ============================================
+
+tooHigh BYTE ">> Too HIGH! Treasure is in a lower number.",0
+
+tooLow BYTE ">> Too LOW! Treasure is in a higher number.",0
+
+alreadyMsg BYTE ">> You already explored this position! Try another number.",0
+
+found BYTE "************************************************", 0Dh,0Ah
+      BYTE "   CONGRATULATIONS! YOU FOUND THE TREASURE!",0Dh,0Ah
+      BYTE "************************************************",0
+
+lost BYTE "========================================",0Dh,0Ah
+     BYTE "   GAME OVER! Better luck next time!",0Dh,0Ah
+     BYTE "   Treasure was at position: ",0
+
+; ============================================
+; GRID DISPLAY
+; ============================================
+
+attempts BYTE "Remaining Health: ",0
+
+gridLabel BYTE "Current Grid Status:",0
+
+legend BYTE "[?] = Unknown   [X] = Guessed   [T] = Treasure",0
+
+hLine BYTE "-----",0
+
+vLine BYTE " | ",0
+
+; ============================================
+; GRID ARRAY
+; ============================================
+
+; 0 = Unknown
+; 1 = Guessed Wrong
+; 2 = Treasure Found
+
+grid DB 25 DUP(0)
+
+.code
+
+main PROC
+
+; ============================================
+; INITIALIZE GAME
+; ============================================
+
+call Randomize
+
+mov eax,25
+call RandomRange
+mov ebx,eax
+
+; ============================================
+; PLAYER NAME
+; ============================================
+
+call Clrscr
+
+mov eax,lightGreen
+call SetTextColor
+
+mov edx,OFFSET enterNameMsg
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+mov edx,OFFSET playerName
+mov ecx,30
+call ReadString
+
+; ============================================
+; MAIN MENU
+; ============================================
+
+Main_Menu:
+
+call Clrscr
+
+mov eax,lightCyan
+call SetTextColor
+
+mov edx,OFFSET welcomeMsg
+call WriteString
+
+mov edx,OFFSET playerName
+call WriteString
+
+call Crlf
+call Crlf
+
+mov eax,yellow
+call SetTextColor
+
+mov edx,OFFSET menuTitle
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+call ReadInt
+
+cmp eax,1
+je Start_Game
+
+cmp eax,2
+je Show_Help
+
+cmp eax,3
+je Exit_Game
+
+jmp Main_Menu
+
+; ============================================
+; HELP SCREEN
+; ============================================
+
+Show_Help:
+
+call Clrscr
+
+mov eax,lightMagenta
+call SetTextColor
+
+mov edx,OFFSET helpTitle
+call WriteString
+
+mov eax,lightGray
+call SetTextColor
+
+mov edx,OFFSET pressKeyMsg
+call WriteString
+
+call ReadChar
+
+jmp Main_Menu
+
+; ============================================
+; START GAME
+; ============================================
+
+Start_Game:
+
+call Clrscr
+
+mov eax,yellow
+call SetTextColor
+
+mov edx,OFFSET gameTitle
+call WriteString
+
+call Crlf
+
+mov eax,white
+call SetTextColor
+
+mov edx,OFFSET instructions
+call WriteString
+
+call Crlf
+call Crlf
+
+call DisplayGrid
+
+call Crlf
+
+; ============================================
+; GAME LOOP
+; ============================================
+
+mov ecx,3
+
+Guess_Loop:
+
+mov eax,cyan
+call SetTextColor
+
+mov edx,OFFSET attempts
+call WriteString
+
+mov eax,ecx
+call WriteDec
+
+call Crlf
+
+mov eax,yellow
+call SetTextColor
+
+mov edx,OFFSET prompt
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+call ReadInt
+
+; ============================================
+; INPUT VALIDATION
+; ============================================
+
+cmp eax,1
+jl Invalid_Input
+
+cmp eax,25
+jg Invalid_Input
+
+jmp Process_Guess
+
+Invalid_Input:
+
+mov eax,red
+call SetTextColor
+
+call Crlf
+
+mov eax,white
+call SetTextColor
+
+jmp Guess_Loop
+
+; ============================================
+; PROCESS GUESS
+; ============================================
+
+Process_Guess:
+
+; Convert to 0-based index
+
+dec eax
+
+; Point to grid position
+
+mov edi,OFFSET grid
+add edi,eax
+
+; ============================================
+; CHECK IF ALREADY EXPLORED
+; ============================================
+
+mov dl,[edi]
+
+cmp dl,1
+je Already_Explored
+
+cmp dl,2
+je Already_Explored
+
+; Mark guessed
+
+mov byte PTR [edi],1
+
+; ============================================
+; CONTINUE CHECK
+; ============================================
+
+cmp eax,ebx
+je Found_Treasure
+
+ja Guess_Too_High
+
+; ============================================
+; TOO LOW
+; ============================================
+
+Guess_Too_Low:
+
+call Crlf
+
+mov eax,lightCyan
+call SetTextColor
+
+mov edx,OFFSET tooLow
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+call Crlf
+
+call DisplayGrid
+
+call Crlf
+
+jmp Next_Attempt
+
+; ============================================
+; TOO HIGH
+; ============================================
+
+Guess_Too_High:
+
+call Crlf
+
+mov eax,yellow
+call SetTextColor
+
+mov edx,OFFSET tooHigh
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+call Crlf
+
+call DisplayGrid
+
+call Crlf
+
+jmp Next_Attempt
+
+; ============================================
+; ALREADY EXPLORED
+; ============================================
+
+Already_Explored:
+
+call Crlf
+
+mov eax,lightRed
+call SetTextColor
+
+mov edx,OFFSET alreadyMsg
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+call Crlf
+call Crlf
+
+; NO LIFE REDUCTION
+
+jmp Guess_Loop
+
+; ============================================
+; NEXT ATTEMPT
+; ============================================
+
+Next_Attempt:
+
+dec ecx
+
+jnz Guess_Loop
+
+jmp Game_Over
+
+; ============================================
+; FOUND TREASURE
+; ============================================
+
+Found_Treasure:
+
+mov edi,OFFSET grid
+add edi,ebx
+
+mov byte PTR [edi],2
+
+call Crlf
+
+mov eax,green
+call SetTextColor
+
+mov edx,OFFSET found
+call WriteString
+
+mov eax,white
+call SetTextColor
+
+call Crlf
+
+call DisplayGrid
+
+jmp Exit_Game
+
+; ============================================
+; GAME OVER
+; ============================================
+
+Game_Over:
+
+call Crlf
+
+mov eax,red
+call SetTextColor
+
+mov edx,OFFSET lost
+call WriteString
+
+mov eax,ebx
+inc eax
+
+call WriteDec
+
+call Crlf
+
+mov eax,white
+call SetTextColor
+
+; ============================================
+; EXIT GAME
+; ============================================
+
+Exit_Game:
+
+call Crlf
+exit
+
+main ENDP
+
+; ============================================
+; DISPLAY GRID PROCEDURE
+; ============================================
+
+DisplayGrid PROC
+
+pushad
+
+; Legend
+
+mov eax,gray
+call SetTextColor
+
+mov edx,OFFSET legend
+call WriteString
+
+call Crlf
+call Crlf
+
+; Grid label
+
+mov eax,cyan
+call SetTextColor
+
+mov edx,OFFSET gridLabel
+call WriteString
+
+call Crlf
+
+; Top border
+
+mov eax,cyan
+call SetTextColor
+
+mov edx,OFFSET hLine
+call WriteString
+call WriteString
+call WriteString
+call WriteString
+call WriteString
+
+call Crlf
+
+; Row loop
+
+mov ecx,5
+mov ebx,0
+
+Row_Loop:
+
+mov edi,OFFSET grid
+
+mov eax,ebx
+mov esi,5
+
+mul esi
+
+add edi,eax
+
+; Left border
+
+mov eax,cyan
+call SetTextColor
+
+mov edx,OFFSET vLine
+call WriteString
+
+mov edx,5
+mov esi,0
+
+Col_Loop:
+
+mov al,[edi+esi]
+
+cmp al,0
+je Show_Question
+
+cmp al,1
+je Show_X
+
+cmp al,2
+je Show_T
+
+; ============================================
+; SHOW QUESTION
+; ============================================
+
+Show_Question:
+
+mov eax,gray
+call SetTextColor
+
+mov al,'?'
+
+jmp PrintCell
+
+; ============================================
+; SHOW X
+; ============================================
+
+Show_X:
+
+mov eax,red
+call SetTextColor
+
+mov al,'X'
+
+jmp PrintCell
+
+; ============================================
+; SHOW TREASURE
+; ============================================
+
+Show_T:
+
+mov eax,green
+call SetTextColor
+
+mov al,'T'
+
+; ============================================
+; PRINT CELL
+; ============================================
+
+PrintCell:
+
+call WriteChar
+
+inc esi
+
+cmp esi,edx
+jl Col_Loop
+
+; Right border
+
+mov eax,cyan
+call SetTextColor
+
+mov edx,OFFSET vLine
+call WriteString
+
+call Crlf
+
+inc ebx
+
+dec ecx
+jnz Row_Loop
+
+; Bottom border
+
+mov eax,cyan
+call SetTextColor
+
+mov edx,OFFSET hLine
+call WriteString
+call WriteString
+call WriteString
+call WriteString
+call WriteString
+
+call Crlf
+
+mov eax,white
+call SetTextColor
+
+popad
+
+ret
+
+DisplayGrid ENDP
+
+END main
